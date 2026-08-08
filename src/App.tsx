@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 
-
+import { Analytics } from "@vercel/analytics/react";
 import {
   Home, BookOpen, FlaskConical, Bot, StickyNote, BarChart3,
   Star, Settings, ChevronRight, Check, Play, Pause, RotateCcw,
@@ -2664,6 +2664,7 @@ if (!user && !guestMode) {
       {view === "ferramentas" && <FerramentasPage darkMode={darkMode} />}
       {view === "config" && <ConfigPage darkMode={darkMode} setDarkMode={setDarkMode} lsPrefix={lsPrefix} onLogout={handleLogout} onDeleteAccount={handleDeleteAccount} userEmail={user?.email || ""} />}
       <Footer darkMode={darkMode} />
+      <Analytics />
     </div>
   );
 }
