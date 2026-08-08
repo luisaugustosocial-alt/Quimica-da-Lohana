@@ -69,6 +69,13 @@ interface ChatMessage {
   time: string;
 }
 
+interface ChatConversation {
+  id: string;
+  title: string;
+  messages: ChatMessage[];
+  updatedAt: number;
+}
+
 interface PeriodicElement {
   num: number;
   symbol: string;
@@ -1296,55 +1303,178 @@ function TulipaIA({ darkMode, lsPrefix }: { darkMode: boolean; lsPrefix: string 
   const useOnlineAI = aiEnabled;
   const welcomeText = useOnlineAI
     ? "🌷 Oi, Lohana! Sou a Tulipa IA — sua assistente pessoal!\n\nPosso conversar sobre qualquer assunto, te ajudar com:\n• Química e outras matérias 🧪\n• Dúvidas do dia a dia\n• Redação, história, matemática...\n• Ou simplesmente bater papo! 💬\n\nO que você quer fazer hoje? 💜"
-    : "🌷 Olá, Lohana! Estou no modo **exercícios e cálculos**.\n\nPosso criar exercícios, resolver cálculos de química, fazer flashcards, balancear equações e fazer resumos de qualquer tema de química.\n\nO que precisa? 📚💜";
+    : "🌷 Olá, Lohana! Estou no modo exercícios e cálculos.\n\nPosso criar exercícios, resolver cálculos de química, fazer flashcards, balancear equações e fazer resumos de qualquer tema de química.\n\nO que precisa? 📚💜";
 
-  const chatStorageKey = `${lsPrefix}_tulipa_chat`;
+  const chatsStorageKey = `${lsPrefix}_tulipa_chats`;
+  const legacyChatStorageKey = `${lsPrefix}_tulipa_chat`;
 
-  const [messages, setMessages] = useState<ChatMessage[]>(() => {
+  function makeWelcomeMessage(): ChatMessage {
+    return {
+      id: Date.now(),
+      role: "ai",
+      text: welcomeText,
+      time: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
+    };
+  }
+
+  function makeNewChat(): ChatConversation {
+    return {
+      id: `chat-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      title: "Nova conversa",
+      messages: [makeWelcomeMessage()],
+      updatedAt: Date.now(),
+    };
+  }
+
+  const [chats, setChats] = useState<ChatConversation[]>(() => {
     try {
-      const saved = localStorage.getItem(chatStorageKey);
+      const saved = localStorage.getItem(chatsStorageKey);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
           return parsed;
         }
       }
+
+      // Migra automaticamente o histórico antigo para o novo sistema de conversas.
+      const legacy = localStorage.getItem(legacyChatStorageKey);
+      if (legacy) {
+        const oldMessages = JSON.parse(legacy);
+        if (Array.isArray(oldMessages) && oldMessages.length > 0) {
+          return [{
+            id: `chat-${Date.now()}`,
+            title: oldMessages.find((m: ChatMessage) => m.role === "user")?.text?.slice(0, 34) || "Conversa anterior",
+            messages: oldMessages,
+            updatedAt: Date.now(),
+          }];
+        }
+      }
     } catch (error) {
-      console.error("Erro ao carregar histórico da Tulipa IA:", error);
+      console.error("Erro ao carregar conversas da Tulipa IA:", error);
     }
 
-    return [{
-      id: 1,
-      role: "ai",
-      text: welcomeText,
-      time: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
-    }];
+    return [makeNewChat()];
   });
+
+  const [currentChatId, setCurrentChatId] = useState(() => chats[0]?.id || "");
+  const [showHistory, setShowHistory] = useState(false);
   const [input, setInput] = useState("");
   const [typing, setTyping] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const tc = darkMode ? "#f8bbd0" : "#4a0072";
   const sc = darkMode ? "#ce93d8" : "#7b1fa2";
 
-  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, typing]);
+  const currentChat = chats.find(chat => chat.id === currentChatId) || chats[0];
+  const messages = currentChat?.messages || [];
+
+  function updateCurrentMessages(
+    updater: ChatMessage[] | ((prev: ChatMessage[]) => ChatMessage[])
+  ) {
+    setChats(prevChats =>
+      prevChats.map(chat => {
+        if (chat.id !== currentChatId) return chat;
+
+        const nextMessages =
+          typeof updater === "function"
+            ? updater(chat.messages)
+            : updater;
+
+        const firstUserMessage = nextMessages.find(message => message.role === "user");
+        const automaticTitle =
+          chat.title === "Nova conversa" && firstUserMessage
+            ? firstUserMessage.text.trim().replace(/\s+/g, " ").slice(0, 38) || "Nova conversa"
+            : chat.title;
+
+        return {
+          ...chat,
+          title: automaticTitle,
+          messages: nextMessages.slice(-100),
+          updatedAt: Date.now(),
+        };
+      })
+    );
+  }
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, typing, currentChatId]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(chatStorageKey, JSON.stringify(messages.slice(-100)));
+      localStorage.setItem(chatsStorageKey, JSON.stringify(chats));
     } catch (error) {
-      console.error("Erro ao salvar histórico da Tulipa IA:", error);
+      console.error("Erro ao salvar conversas da Tulipa IA:", error);
     }
-  }, [messages, chatStorageKey]);
+  }, [chats, chatsStorageKey]);
+
+  function createNewConversation() {
+    const newChat = makeNewChat();
+    setChats(prev => [newChat, ...prev]);
+    setCurrentChatId(newChat.id);
+    setInput("");
+    setTyping(false);
+    setShowHistory(false);
+  }
+
+  function openConversation(id: string) {
+    setCurrentChatId(id);
+    setInput("");
+    setTyping(false);
+    setShowHistory(false);
+  }
+
+  function renameConversation(id: string) {
+    const chat = chats.find(item => item.id === id);
+    if (!chat) return;
+
+    const name = window.prompt("Novo nome da conversa:", chat.title);
+    if (!name?.trim()) return;
+
+    setChats(prev =>
+      prev.map(item =>
+        item.id === id
+          ? { ...item, title: name.trim().slice(0, 50), updatedAt: Date.now() }
+          : item
+      )
+    );
+  }
+
+  function deleteConversation(id: string) {
+    const chat = chats.find(item => item.id === id);
+    if (!chat) return;
+
+    const confirmed = window.confirm(`Excluir a conversa "${chat.title}"?`);
+    if (!confirmed) return;
+
+    if (chats.length === 1) {
+      const replacement = makeNewChat();
+      setChats([replacement]);
+      setCurrentChatId(replacement.id);
+      setShowHistory(false);
+      return;
+    }
+
+    const remaining = chats.filter(item => item.id !== id);
+    setChats(remaining);
+
+    if (currentChatId === id) {
+      setCurrentChatId(remaining[0].id);
+    }
+  }
 
   function toggleAI() {
     const next = !aiEnabled;
     setAiEnabled(next);
     localStorage.setItem("tulipa_ai_enabled", String(next));
+
     const newWelcome = next
       ? "🌷 IA ativada! Agora posso conversar sobre qualquer assunto. O que quer bater papo ou perguntar? 💜"
       : "🌷 Modo exercícios ativado! Pode pedir exercícios, cálculos, flashcards e resumos de química. 📚";
-    setMessages(prev => [...prev, {
-      id: Date.now(), role: "ai", text: newWelcome,
+
+    updateCurrentMessages(prev => [...prev, {
+      id: Date.now(),
+      role: "ai",
+      text: newWelcome,
       time: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
     }]);
   }
@@ -1399,7 +1529,16 @@ IMPORTANTE:
       }),
     });
 
-    const data = await resp.json();
+    const responseText = await resp.text();
+    let data: any = {};
+
+    if (responseText) {
+      try {
+        data = JSON.parse(responseText);
+      } catch {
+        throw new Error("A Tulipa IA recebeu uma resposta inválida do servidor.");
+      }
+    }
 
     if (!resp.ok) {
       throw new Error(data?.error || "Erro ao consultar a IA");
@@ -1410,118 +1549,418 @@ IMPORTANTE:
 
   function send(text?: string) {
     const msg = text || input.trim();
-    if (!msg) return;
+    if (!msg || !currentChat) return;
+
     setInput("");
     const now = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
-    setMessages(prev => [...prev, { id: Date.now(), role: "user", text: msg, time: now }]);
+    const historyBeforeMessage = currentChat.messages;
+
+    updateCurrentMessages(prev => [
+      ...prev,
+      { id: Date.now(), role: "user", text: msg, time: now },
+    ]);
     setTyping(true);
 
     if (useOnlineAI) {
-      sendWithOpenAI(msg, messages)
+      sendWithOpenAI(msg, historyBeforeMessage)
         .then(reply => {
-          setMessages(prev => [...prev, { id: Date.now() + 1, role: "ai", text: reply, time: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) }]);
+          updateCurrentMessages(prev => [
+            ...prev,
+            {
+              id: Date.now() + 1,
+              role: "ai",
+              text: reply,
+              time: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
+            },
+          ]);
           setTyping(false);
         })
         .catch((err: unknown) => {
           const errText = err instanceof Error ? err.message : String(err);
-          // fallback: show error then reply with offline
-          setMessages(prev => [...prev, {
-            id: Date.now() + 1, role: "ai",
-            text: `⚠️ Falha na IA online: ${errText}\n\nUsando modo local — posso criar exercícios e fazer cálculos de química! 🌷`,
+
+          const isQuotaError =
+            /quota|rate limit|too many requests|429|exceeded your current quota/i.test(errText);
+
+          const friendlyMessage = isQuotaError
+            ? "🌷 O jardim da Tulipa IA ficou congestionado por alguns instantes e minhas pétalas estão se reorganizando. Atualize o site, aguarde alguns segundos e tente falar comigo novamente. 💜"
+            : "🌷 A Tulipa IA teve um pequeno imprevisto no jardim. Atualize o site e tente novamente em alguns instantes. 💜";
+
+          updateCurrentMessages(prev => [...prev, {
+            id: Date.now() + 1,
+            role: "ai",
+            text: friendlyMessage,
             time: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
           }]);
+
           setTyping(false);
         });
     } else {
       setTimeout(() => {
-        setMessages(prev => [...prev, { id: Date.now() + 1, role: "ai", text: getOfflineResponse(msg), time: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) }]);
+        updateCurrentMessages(prev => [
+          ...prev,
+          {
+            id: Date.now() + 1,
+            role: "ai",
+            text: getOfflineResponse(msg),
+            time: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
+          },
+        ]);
         setTyping(false);
       }, 600 + Math.random() * 500);
     }
   }
 
   const suggestions = useOnlineAI ? IA_SUGGESTIONS_ONLINE : IA_SUGGESTIONS_OFFLINE;
+  const sortedChats = [...chats].sort((a, b) => b.updatedAt - a.updatedAt);
 
   return (
     <Page darkMode={darkMode}>
-      <div style={{ maxWidth: 720, margin: "0 auto", height: "calc(100vh - 110px)", display: "flex", flexDirection: "column" }}>
+      <div style={{
+        maxWidth: 820,
+        margin: "0 auto",
+        height: "calc(100vh - 110px)",
+        display: "flex",
+        flexDirection: "column",
+        position: "relative",
+      }}>
+
+        {/* ── history drawer ── */}
+        {showHistory && (
+          <>
+            <div
+              onClick={() => setShowHistory(false)}
+              style={{
+                position: "absolute",
+                inset: 0,
+                zIndex: 40,
+                background: "rgba(0,0,0,0.28)",
+                borderRadius: 20,
+              }}
+            />
+
+            <div style={{
+              position: "absolute",
+              zIndex: 50,
+              top: 0,
+              bottom: 0,
+              left: 0,
+              width: "min(310px, 88vw)",
+              padding: 16,
+              borderRadius: 20,
+              background: darkMode ? "rgba(28,0,48,0.98)" : "rgba(255,248,252,0.98)",
+              border: `1px solid ${darkMode ? "rgba(206,147,216,0.24)" : "rgba(240,98,146,0.22)"}`,
+              boxShadow: "12px 0 34px rgba(0,0,0,0.18)",
+              backdropFilter: "blur(20px)",
+              display: "flex",
+              flexDirection: "column",
+            }}>
+              <div style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                marginBottom: 12,
+              }}>
+                <div>
+                  <div style={{ fontWeight: 700, color: tc, fontSize: "1rem" }}>Conversas</div>
+                  <div style={{ color: sc, fontSize: "0.72rem", marginTop: 2 }}>
+                    {chats.length} {chats.length === 1 ? "conversa salva" : "conversas salvas"}
+                  </div>
+                </div>
+
+                <button
+                  onClick={() => setShowHistory(false)}
+                  aria-label="Fechar histórico"
+                  style={{
+                    width: 34,
+                    height: 34,
+                    borderRadius: "50%",
+                    border: "none",
+                    cursor: "pointer",
+                    background: darkMode ? "rgba(255,255,255,0.08)" : "rgba(156,77,204,0.08)",
+                    color: sc,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <X size={17} />
+                </button>
+              </div>
+
+              <button
+                onClick={createNewConversation}
+                className="btn-primary"
+                style={{
+                  width: "100%",
+                  padding: "10px 14px",
+                  marginBottom: 14,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 7,
+                  fontSize: "0.82rem",
+                }}
+              >
+                <Plus size={16} />
+                Nova conversa
+              </button>
+
+              <div style={{
+                flex: 1,
+                overflowY: "auto",
+                display: "flex",
+                flexDirection: "column",
+                gap: 8,
+                paddingRight: 2,
+              }}>
+                {sortedChats.map(chat => {
+                  const active = chat.id === currentChatId;
+                  const lastMessage = [...chat.messages].reverse().find(item => item.role === "user");
+
+                  return (
+                    <div
+                      key={chat.id}
+                      onClick={() => openConversation(chat.id)}
+                      style={{
+                        padding: "10px 11px",
+                        borderRadius: 13,
+                        cursor: "pointer",
+                        background: active
+                          ? (darkMode ? "rgba(233,30,140,0.20)" : "rgba(233,30,140,0.10)")
+                          : (darkMode ? "rgba(255,255,255,0.04)" : "rgba(255,255,255,0.7)"),
+                        border: active
+                          ? "1px solid rgba(233,30,140,0.35)"
+                          : `1px solid ${darkMode ? "rgba(206,147,216,0.10)" : "rgba(240,98,146,0.10)"}`,
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <Bot size={15} color={active ? "#e91e8c" : sc} />
+                        <div style={{
+                          flex: 1,
+                          minWidth: 0,
+                          fontWeight: 700,
+                          color: active ? "#e91e8c" : tc,
+                          fontSize: "0.79rem",
+                          whiteSpace: "nowrap",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                        }}>
+                          {chat.title}
+                        </div>
+
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            renameConversation(chat.id);
+                          }}
+                          title="Renomear conversa"
+                          style={{
+                            border: "none",
+                            background: "transparent",
+                            cursor: "pointer",
+                            color: sc,
+                            padding: 3,
+                            fontSize: "0.78rem",
+                          }}
+                        >
+                          ✏️
+                        </button>
+
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            deleteConversation(chat.id);
+                          }}
+                          title="Excluir conversa"
+                          style={{
+                            border: "none",
+                            background: "transparent",
+                            cursor: "pointer",
+                            color: "#e53935",
+                            padding: 3,
+                            display: "flex",
+                          }}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+
+                      {lastMessage && (
+                        <div style={{
+                          color: sc,
+                          opacity: 0.78,
+                          fontSize: "0.69rem",
+                          marginTop: 5,
+                          whiteSpace: "nowrap",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                        }}>
+                          {lastMessage.text}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </>
+        )}
 
         {/* ── header ── */}
-        <div style={{ display: "flex", alignItems: "center", gap: 14, marginBottom: 16 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 16 }}>
+          <button
+            onClick={() => setShowHistory(true)}
+            title="Abrir histórico de conversas"
+            style={{
+              height: 40,
+              padding: "0 12px",
+              borderRadius: 12,
+              border: `1px solid ${darkMode ? "rgba(206,147,216,0.22)" : "rgba(240,98,146,0.24)"}`,
+              background: darkMode ? "rgba(45,0,80,0.55)" : "rgba(255,255,255,0.82)",
+              color: sc,
+              cursor: "pointer",
+              fontFamily: "Quicksand, sans-serif",
+              fontWeight: 700,
+              fontSize: "0.76rem",
+              display: "flex",
+              alignItems: "center",
+              gap: 7,
+              flexShrink: 0,
+            }}
+          >
+            <Menu size={16} />
+            Histórico
+          </button>
+
           <div style={{
-            width: 54, height: 54, borderRadius: "50%", flexShrink: 0,
+            width: 48,
+            height: 48,
+            borderRadius: "50%",
+            flexShrink: 0,
             background: "linear-gradient(135deg, #f06292, #9c4dcc)",
-            display: "flex", alignItems: "center", justifyContent: "center",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
             boxShadow: "0 4px 16px rgba(240,98,146,0.4), inset 0 1px 0 rgba(255,255,255,0.3)",
           }}>
-            <TulipSVG size={34} color="white" />
+            <TulipSVG size={30} color="white" />
           </div>
-          <div style={{ flex: 1 }}>
-            <h1 style={{ margin: 0, fontWeight: 700, color: tc, fontSize: "1.35rem" }}>Tulipa IA 🌷</h1>
-            <div style={{ fontSize: "0.77rem", fontWeight: 700, display: "flex", alignItems: "center", gap: 5,
-              color: useOnlineAI ? "#4caf50" : "#ff9800" }}>
-              <div style={{ width: 6, height: 6, borderRadius: "50%", background: useOnlineAI ? "#4caf50" : "#ff9800" }} />
-              {useOnlineAI ? "IA online — GPT-4o mini" : "Modo exercícios & cálculos"}
+
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <h1 style={{
+              margin: 0,
+              fontWeight: 700,
+              color: tc,
+              fontSize: "1.2rem",
+              whiteSpace: "nowrap",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+            }}>
+              {currentChat?.title || "Tulipa IA"} 🌷
+            </h1>
+            <div style={{
+              fontSize: "0.73rem",
+              fontWeight: 700,
+              display: "flex",
+              alignItems: "center",
+              gap: 5,
+              color: useOnlineAI ? "#4caf50" : "#ff9800",
+            }}>
+              <div style={{
+                width: 6,
+                height: 6,
+                borderRadius: "50%",
+                background: useOnlineAI ? "#4caf50" : "#ff9800",
+              }} />
+              {useOnlineAI ? "Tulipa IA online" : "Modo exercícios & cálculos"}
             </div>
           </div>
 
+          <button
+            onClick={createNewConversation}
+            title="Nova conversa"
+            style={{
+              width: 38,
+              height: 38,
+              borderRadius: "50%",
+              border: "none",
+              cursor: "pointer",
+              background: "linear-gradient(135deg, #f06292, #9c4dcc)",
+              color: "white",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              boxShadow: "0 3px 12px rgba(240,98,146,0.26)",
+              flexShrink: 0,
+            }}
+          >
+            <Plus size={18} />
+          </button>
+
           {/* ── AI toggle button ── */}
           <button onClick={toggleAI} style={{
-            display: "flex", alignItems: "center", gap: 8, flexShrink: 0,
-            padding: "9px 16px", borderRadius: 50,
+            display: "flex",
+            alignItems: "center",
+            gap: 7,
+            flexShrink: 0,
+            padding: "8px 11px",
+            borderRadius: 50,
             background: aiEnabled
               ? (darkMode ? "rgba(76,175,80,0.2)" : "rgba(76,175,80,0.12)")
               : (darkMode ? "rgba(255,152,0,0.2)" : "rgba(255,152,0,0.1)"),
             border: `2px solid ${aiEnabled ? "#4caf50" : "#ff9800"}`,
             color: aiEnabled ? "#4caf50" : "#ff9800",
-            fontFamily: "Quicksand, sans-serif", fontWeight: 700, fontSize: "0.8rem",
-            cursor: "pointer", transition: "all 0.25s ease",
-            boxShadow: aiEnabled
-              ? "0 2px 12px rgba(76,175,80,0.2)"
-              : "0 2px 12px rgba(255,152,0,0.2)",
+            fontFamily: "Quicksand, sans-serif",
+            fontWeight: 700,
+            fontSize: "0.73rem",
+            cursor: "pointer",
+            transition: "all 0.25s ease",
           }}>
-            <div style={{
-              width: 28, height: 16, borderRadius: 8, position: "relative",
-              background: aiEnabled ? "#4caf50" : "rgba(150,150,150,0.4)",
-              transition: "background 0.25s ease",
-            }}>
-              <div style={{
-                position: "absolute", top: 2,
-                left: aiEnabled ? 14 : 2,
-                width: 12, height: 12, borderRadius: "50%",
-                background: "white",
-                transition: "left 0.25s ease",
-                boxShadow: "0 1px 3px rgba(0,0,0,0.2)",
-              }} />
-            </div>
             {aiEnabled ? "IA ligada" : "IA desligada"}
           </button>
         </div>
 
-        {/* ── mode banner ── */}
         {!useOnlineAI && (
           <div className="fade-in" style={{
-            padding: "10px 16px", borderRadius: 14, marginBottom: 12,
+            padding: "10px 16px",
+            borderRadius: 14,
+            marginBottom: 12,
             background: darkMode ? "rgba(255,152,0,0.12)" : "rgba(255,248,225,0.95)",
             border: "1px solid rgba(255,152,0,0.35)",
-            fontSize: "0.8rem", color: "#e65100", fontWeight: 600,
-            display: "flex", alignItems: "center", gap: 8,
-            boxShadow: "0 2px 8px rgba(255,152,0,0.08)",
+            fontSize: "0.8rem",
+            color: "#e65100",
+            fontWeight: 600,
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
           }}>
             <span style={{ fontSize: "1.1rem" }}>📚</span>
             IA desativada. Ative o botão acima para conversar com a Tulipa IA.
           </div>
         )}
 
-        {/* ── suggestions ── */}
-        <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 10, marginBottom: 6, scrollbarWidth: "none" }}>
+        <div style={{
+          display: "flex",
+          gap: 8,
+          overflowX: "auto",
+          paddingBottom: 10,
+          marginBottom: 6,
+          scrollbarWidth: "none",
+        }}>
           {suggestions.map(s => (
             <button key={s} onClick={() => send(s)} style={{
-              flexShrink: 0, padding: "7px 13px", borderRadius: 20,
+              flexShrink: 0,
+              padding: "7px 13px",
+              borderRadius: 20,
               border: "1px solid rgba(240,98,146,0.3)",
               background: darkMode ? "rgba(45,0,80,0.55)" : "rgba(255,255,255,0.82)",
-              color: sc, fontFamily: "Quicksand, sans-serif", fontWeight: 600, fontSize: "0.76rem",
-              cursor: "pointer", whiteSpace: "nowrap", transition: "all 0.2s ease",
+              color: sc,
+              fontFamily: "Quicksand, sans-serif",
+              fontWeight: 600,
+              fontSize: "0.76rem",
+              cursor: "pointer",
+              whiteSpace: "nowrap",
+              transition: "all 0.2s ease",
               boxShadow: "0 2px 8px rgba(240,98,146,0.06)",
             }}>
               {s}
@@ -1530,74 +1969,157 @@ IMPORTANTE:
         </div>
 
         {/* ── messages ── */}
-        <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: 14, paddingRight: 4 }}>
+        <div style={{
+          flex: 1,
+          overflowY: "auto",
+          display: "flex",
+          flexDirection: "column",
+          gap: 14,
+          paddingRight: 4,
+        }}>
           {messages.map(msg => (
-            <div key={msg.id} style={{ display: "flex", justifyContent: msg.role === "user" ? "flex-end" : "flex-start", gap: 10 }}>
+            <div
+              key={msg.id}
+              style={{
+                display: "flex",
+                justifyContent: msg.role === "user" ? "flex-end" : "flex-start",
+                gap: 10,
+              }}
+            >
               {msg.role === "ai" && (
                 <div style={{
-                  width: 36, height: 36, borderRadius: "50%",
+                  width: 36,
+                  height: 36,
+                  borderRadius: "50%",
                   background: "linear-gradient(135deg, #f06292, #9c4dcc)",
-                  display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
                   boxShadow: "0 3px 10px rgba(240,98,146,0.3)",
                 }}>
                   <TulipSVG size={22} color="white" />
                 </div>
               )}
+
               <div style={{ maxWidth: "74%" }}>
                 <div style={{
                   padding: "12px 16px",
-                  borderRadius: msg.role === "user" ? "18px 18px 4px 18px" : "18px 18px 18px 4px",
+                  borderRadius: msg.role === "user"
+                    ? "18px 18px 4px 18px"
+                    : "18px 18px 18px 4px",
                   background: msg.role === "user"
                     ? "linear-gradient(135deg, #f06292, #9c4dcc)"
                     : (darkMode ? "rgba(45,0,80,0.78)" : "rgba(255,255,255,0.95)"),
-                  border: msg.role === "ai" ? `1px solid ${darkMode ? "rgba(206,147,216,0.2)" : "rgba(240,98,146,0.15)"}` : "none",
+                  border: msg.role === "ai"
+                    ? `1px solid ${darkMode ? "rgba(206,147,216,0.2)" : "rgba(240,98,146,0.15)"}`
+                    : "none",
                   color: msg.role === "user" ? "white" : tc,
-                  fontSize: "0.86rem", fontWeight: 500, lineHeight: 1.64, whiteSpace: "pre-wrap",
+                  fontSize: "0.86rem",
+                  fontWeight: 500,
+                  lineHeight: 1.64,
+                  whiteSpace: "pre-wrap",
                   boxShadow: msg.role === "user"
                     ? "0 4px 16px rgba(240,98,146,0.3)"
                     : "0 2px 12px rgba(0,0,0,0.06)",
                 }}>
                   {msg.text}
                 </div>
-                <div style={{ fontSize: "0.69rem", color: sc, marginTop: 3, textAlign: msg.role === "user" ? "right" : "left", fontWeight: 500 }}>{msg.time}</div>
+                <div style={{
+                  fontSize: "0.69rem",
+                  color: sc,
+                  marginTop: 3,
+                  textAlign: msg.role === "user" ? "right" : "left",
+                  fontWeight: 500,
+                }}>
+                  {msg.time}
+                </div>
               </div>
             </div>
           ))}
+
           {typing && (
             <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-              <div style={{ width: 36, height: 36, borderRadius: "50%", background: "linear-gradient(135deg, #f06292, #9c4dcc)", display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 3px 10px rgba(240,98,146,0.3)" }}>
+              <div style={{
+                width: 36,
+                height: 36,
+                borderRadius: "50%",
+                background: "linear-gradient(135deg, #f06292, #9c4dcc)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                boxShadow: "0 3px 10px rgba(240,98,146,0.3)",
+              }}>
                 <TulipSVG size={22} color="white" />
               </div>
-              <div style={{ padding: "12px 18px", borderRadius: "18px 18px 18px 4px", background: darkMode ? "rgba(45,0,80,0.78)" : "rgba(255,255,255,0.95)", border: "1px solid rgba(240,98,146,0.15)", boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
+              <div style={{
+                padding: "12px 18px",
+                borderRadius: "18px 18px 18px 4px",
+                background: darkMode ? "rgba(45,0,80,0.78)" : "rgba(255,255,255,0.95)",
+                border: "1px solid rgba(240,98,146,0.15)",
+              }}>
                 <div style={{ display: "flex", gap: 5 }}>
                   {[0, 1, 2].map(i => (
-                    <div key={i} style={{ width: 8, height: 8, borderRadius: "50%", background: "#f06292", animation: `pulse-soft 1s ease-in-out ${i * 0.22}s infinite` }} />
+                    <div
+                      key={i}
+                      style={{
+                        width: 8,
+                        height: 8,
+                        borderRadius: "50%",
+                        background: "#f06292",
+                        animation: `pulse-soft 1s ease-in-out ${i * 0.22}s infinite`,
+                      }}
+                    />
                   ))}
                 </div>
               </div>
             </div>
           )}
+
           <div ref={bottomRef} />
         </div>
 
         {/* ── input ── */}
         <div style={{
-          display: "flex", gap: 10, marginTop: 14, padding: "11px 14px",
+          display: "flex",
+          gap: 10,
+          marginTop: 14,
+          padding: "11px 14px",
           background: darkMode ? "rgba(38,0,68,0.75)" : "rgba(255,255,255,0.9)",
-          borderRadius: 22, border: `1px solid ${darkMode ? "rgba(206,147,216,0.25)" : "rgba(240,98,146,0.28)"}`,
+          borderRadius: 22,
+          border: `1px solid ${darkMode ? "rgba(206,147,216,0.25)" : "rgba(240,98,146,0.28)"}`,
           backdropFilter: "blur(16px)",
           boxShadow: "0 4px 20px rgba(233,30,140,0.08), inset 0 1px 0 rgba(255,255,255,0.6)",
         }}>
-          <input value={input} onChange={e => setInput(e.target.value)}
+          <input
+            value={input}
+            onChange={e => setInput(e.target.value)}
             onKeyDown={e => e.key === "Enter" && !e.shiftKey && send()}
-            placeholder={useOnlineAI ? "Pergunte qualquer coisa ou só converse... 🌷" : "Peça exercícios, cálculos ou um resumo de química..."}
-            style={{ flex: 1, background: "transparent", border: "none", color: tc, fontFamily: "Quicksand, sans-serif", fontWeight: 600, fontSize: "0.88rem", padding: "2px 6px" }} />
+            placeholder={useOnlineAI
+              ? "Pergunte qualquer coisa ou só converse... 🌷"
+              : "Peça exercícios, cálculos ou um resumo de química..."}
+            style={{
+              flex: 1,
+              background: "transparent",
+              border: "none",
+              color: tc,
+              fontFamily: "Quicksand, sans-serif",
+              fontWeight: 600,
+              fontSize: "0.88rem",
+              padding: "2px 6px",
+            }}
+          />
           <button onClick={() => send()} style={{
-            width: 42, height: 42, borderRadius: "50%",
-            background: "linear-gradient(135deg, #f06292, #9c4dcc)", border: "none",
-            cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center",
+            width: 42,
+            height: 42,
+            borderRadius: "50%",
+            background: "linear-gradient(135deg, #f06292, #9c4dcc)",
+            border: "none",
+            cursor: "pointer",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
             boxShadow: "0 3px 12px rgba(240,98,146,0.4)",
-            transition: "transform 0.2s ease",
           }}>
             <Send size={17} color="white" />
           </button>
