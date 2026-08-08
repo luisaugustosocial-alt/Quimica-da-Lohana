@@ -70,7 +70,7 @@ IMPORTANTE:
 
   try {
     const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent?key=${apiKey}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=${apiKey}`,
       {
         method: "POST",
         headers: {
@@ -108,7 +108,7 @@ IMPORTANTE:
 
     if (!response.ok) {
       console.error(data);
-      return res.status(500).json({
+      return res.status(response.status || 500).json({
         error: data?.error?.message || "Erro ao consultar a Tulipa IA.",
       });
     }
