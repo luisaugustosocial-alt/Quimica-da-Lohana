@@ -1298,10 +1298,28 @@ function TulipaIA({ darkMode, lsPrefix }: { darkMode: boolean; lsPrefix: string 
     ? "🌷 Oi, Lohana! Sou a Tulipa IA — sua assistente pessoal!\n\nPosso conversar sobre qualquer assunto, te ajudar com:\n• Química e outras matérias 🧪\n• Dúvidas do dia a dia\n• Redação, história, matemática...\n• Ou simplesmente bater papo! 💬\n\nO que você quer fazer hoje? 💜"
     : "🌷 Olá, Lohana! Estou no modo **exercícios e cálculos**.\n\nPosso criar exercícios, resolver cálculos de química, fazer flashcards, balancear equações e fazer resumos de qualquer tema de química.\n\nO que precisa? 📚💜";
 
-  const [messages, setMessages] = useState<ChatMessage[]>([{
-    id: 1, role: "ai", text: welcomeText,
-    time: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
-  }]);
+  const chatStorageKey = `${lsPrefix}_tulipa_chat`;
+
+  const [messages, setMessages] = useState<ChatMessage[]>(() => {
+    try {
+      const saved = localStorage.getItem(chatStorageKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed;
+        }
+      }
+    } catch (error) {
+      console.error("Erro ao carregar histórico da Tulipa IA:", error);
+    }
+
+    return [{
+      id: 1,
+      role: "ai",
+      text: welcomeText,
+      time: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
+    }];
+  });
   const [input, setInput] = useState("");
   const [typing, setTyping] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -1310,6 +1328,14 @@ function TulipaIA({ darkMode, lsPrefix }: { darkMode: boolean; lsPrefix: string 
 
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, typing]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(chatStorageKey, JSON.stringify(messages.slice(-100)));
+    } catch (error) {
+      console.error("Erro ao salvar histórico da Tulipa IA:", error);
+    }
+  }, [messages, chatStorageKey]);
+
   function toggleAI() {
     const next = !aiEnabled;
     setAiEnabled(next);
@@ -1317,7 +1343,7 @@ function TulipaIA({ darkMode, lsPrefix }: { darkMode: boolean; lsPrefix: string 
     const newWelcome = next
       ? "🌷 IA ativada! Agora posso conversar sobre qualquer assunto. O que quer bater papo ou perguntar? 💜"
       : "🌷 Modo exercícios ativado! Pode pedir exercícios, cálculos, flashcards e resumos de química. 📚";
-    setMessages([{
+    setMessages(prev => [...prev, {
       id: Date.now(), role: "ai", text: newWelcome,
       time: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
     }]);
@@ -1338,7 +1364,7 @@ function TulipaIA({ darkMode, lsPrefix }: { darkMode: boolean; lsPrefix: string 
       .replace(/\\\)/g, "");
   }
 
-  async function sendWithOpenAI(msg: string): Promise<string> {
+  async function sendWithOpenAI(msg: string, history: ChatMessage[]): Promise<string> {
     const resp = await fetch("/api/gemini", {
       method: "POST",
       headers: {
@@ -1346,11 +1372,20 @@ function TulipaIA({ darkMode, lsPrefix }: { darkMode: boolean; lsPrefix: string 
       },
       body: JSON.stringify({
         message: msg,
+        history: history
+          .filter(item => item.text?.trim())
+          .slice(-20)
+          .map(item => ({
+            role: item.role,
+            text: item.text,
+          })),
         systemInstruction: `
 Você é a Tulipa IA, assistente virtual do site Química da Lohana.
 
 Seu nome é sempre Tulipa IA.
 Se perguntarem quem você é, qual é o seu nome ou como você se chama, responda que você é a Tulipa IA.
+
+Mantenha o contexto da conversa atual. Use as mensagens anteriores para lembrar o que o usuário acabou de dizer, continuar explicações e responder referências como "isso", "aquilo", "como eu falei antes" e perguntas de continuação.
 
 Responda de forma clara, amigável e didática.
 
@@ -1382,7 +1417,7 @@ IMPORTANTE:
     setTyping(true);
 
     if (useOnlineAI) {
-      sendWithOpenAI(msg)
+      sendWithOpenAI(msg, messages)
         .then(reply => {
           setMessages(prev => [...prev, { id: Date.now() + 1, role: "ai", text: reply, time: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) }]);
           setTyping(false);
