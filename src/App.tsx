@@ -1323,24 +1323,56 @@ function TulipaIA({ darkMode, lsPrefix }: { darkMode: boolean; lsPrefix: string 
     }]);
   }
 
-  async function sendWithOpenAI(msg: string): Promise<string> {
-  const resp = await fetch("/api/gemini", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      message: msg,
-    }),
-  });
-
-  const data = await resp.json();
-
-  if (!resp.ok) {
-    throw new Error(data?.error || "Erro ao consultar a IA");
+  function cleanAIText(text: string): string {
+    return text
+      .replace(/\$\$([\s\S]*?)\$\$/g, "$1")
+      .replace(/\$([^$]+)\$/g, "$1")
+      .replace(/\\text\{([^}]+)\}/g, "$1")
+      .replace(/\\mathrm\{([^}]+)\}/g, "$1")
+      .replace(/\\mathbf\{([^}]+)\}/g, "$1")
+      .replace(/\*\*(.*?)\*\*/g, "$1")
+      .replace(/\*(.*?)\*/g, "$1")
+      .replace(/\\\[/g, "")
+      .replace(/\\\]/g, "")
+      .replace(/\\\(/g, "")
+      .replace(/\\\)/g, "");
   }
-  return data.answer ?? getOfflineResponse(msg);
-}
+
+  async function sendWithOpenAI(msg: string): Promise<string> {
+    const resp = await fetch("/api/gemini", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        message: msg,
+        systemInstruction: `
+Você é a Tulipa IA, assistente virtual do site Química da Lohana.
+
+Seu nome é sempre Tulipa IA.
+Se perguntarem quem você é, qual é o seu nome ou como você se chama, responda que você é a Tulipa IA.
+
+Responda de forma clara, amigável e didática.
+
+IMPORTANTE:
+- Não use LaTeX.
+- Não use símbolos como $, \\text{}, \\mathrm{} ou \\mathbf{}.
+- Não use ** ou * para negrito ou itálico.
+- Escreva fórmulas químicas diretamente, como H₂O, CO₂, H₂SO₄ e Si.
+- Prefira texto simples e bem organizado.
+`,
+      }),
+    });
+
+    const data = await resp.json();
+
+    if (!resp.ok) {
+      throw new Error(data?.error || "Erro ao consultar a IA");
+    }
+
+    return cleanAIText(data.answer ?? getOfflineResponse(msg));
+  }
+
   function send(text?: string) {
     const msg = text || input.trim();
     if (!msg) return;
